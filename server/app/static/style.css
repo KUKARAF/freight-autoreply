@@ -1,4 +1,32 @@
-:root { color-scheme: light dark; --line: #8885; --accent: #2563eb; }
+:root {
+  color-scheme: light dark;
+  --line: #8885;
+  --accent: #2563eb;
+  --accent-ink: #1d4ed8;
+  --surface: #ffffff;
+  --surface-dim: #f3f4f8;
+  --muted-2: #8790a0;
+  --auto-bg: #fff4e0;
+  --auto-ink: #92400e;
+  --auto-dot: #f59e0b;
+  --off-bg: #eef0f4;
+  --off-ink: #6b7280;
+  --quote-bg: #eef3ff;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #161b24;
+    --surface-dim: #1b212c;
+    --muted-2: #717a8a;
+    --auto-bg: #3a2a0f;
+    --auto-ink: #fbbf6d;
+    --auto-dot: #f59e0b;
+    --off-bg: #20252f;
+    --off-ink: #8a93a3;
+    --quote-bg: #182238;
+  }
+}
 body { font: 15px/1.5 system-ui, sans-serif; margin: 0; }
 main { max-width: 760px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 20px; } h2 { font-size: 16px; margin: 8px 0; }
@@ -22,6 +50,163 @@ fieldset legend { font-weight: 600; padding: 0 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 12px; align-items: end; }
 .muted { opacity: .7; font-size: 13px; }
 .ok { color: #16a34a; } .error { color: #dc2626; }
-.quote { white-space: pre-wrap; border-left: 3px solid var(--accent); padding-left: 10px; }
+.quote {
+  white-space: pre-wrap; border-left: 3px solid var(--accent); padding: 8px 12px;
+  background: var(--quote-bg); border-radius: 0 6px 6px 0; font-size: 14.5px;
+}
 .savebar { position: sticky; bottom: 0; padding: 10px 0; background: Canvas; }
 code { overflow-wrap: anywhere; }
+
+/* ---------- rules + chat two-column component ---------- */
+
+/* Narrow-viewport tab switch: pure CSS, radio + label + :checked ~ sibling.
+   No <script> anywhere in this app - form POSTs only. */
+.tab-radio { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.tabs {
+  display: flex; gap: 4px; background: var(--surface-dim); border: 1px solid var(--line);
+  border-radius: 999px; padding: 4px; margin-bottom: 18px;
+}
+.tabs .tab {
+  flex: 1; text-align: center; padding: 8px 14px; border-radius: 999px; font-size: 13px;
+  font-weight: 600; color: var(--muted); cursor: pointer; user-select: none;
+}
+#tab-rules:checked ~ .tabs label[for="tab-rules"],
+#tab-chat:checked ~ .tabs label[for="tab-chat"] { background: var(--accent); color: #fff; }
+.panel { display: none; }
+#tab-rules:checked ~ .layout .panel-rules { display: block; }
+#tab-chat:checked ~ .layout .panel-chat { display: block; }
+
+@media (min-width: 900px) {
+  main.wide { max-width: 1120px; }
+  .tabs { display: none; }
+  .layout { display: grid; grid-template-columns: 320px 1fr; gap: 28px; align-items: start; }
+  .panel.panel-rules, .panel.panel-chat { display: block; }
+  .panel-chat {
+    position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto;
+  }
+  .panel-rules { max-height: calc(100vh - 48px); overflow-y: auto; padding-right: 4px; }
+}
+
+.page-head { margin-bottom: 22px; }
+.eyebrow {
+  font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+  color: var(--accent-ink); margin: 0 0 6px;
+}
+.page-head h1 { font-size: 21px; font-weight: 650; margin: 0 0 6px; text-wrap: balance; }
+.page-head p { margin: 0; color: var(--muted); font-size: 14px; max-width: 50ch; }
+
+/* This is a priority-ordered rule list, not a timeline: each card is an
+   independent condition checked against the same incoming message, top to
+   bottom, stopping at the first match. The rail + connector labels exist to
+   read as "if this doesn't match, check the next one below" - never as
+   "then this happens next." */
+.sequence { position: relative; display: flex; flex-direction: column; padding-left: 26px; margin-bottom: 28px; }
+.sequence::before {
+  content: ""; position: absolute; left: 7px; top: 14px; bottom: 14px; width: 2px;
+  background: linear-gradient(to bottom, var(--line), var(--line) 92%, transparent);
+}
+.step { position: relative; }
+.connector {
+  position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 0;
+  font-size: 12px; color: var(--muted-2);
+}
+.connector::before {
+  content: ""; position: absolute; left: -19px; top: 50%; transform: translateY(-50%);
+  width: 8px; height: 8px; border-radius: 999px; background: var(--surface);
+  border: 2px solid var(--line); z-index: 1;
+}
+.connector .arrow { font-size: 11px; color: var(--muted-2); }
+.connector.connector-final { color: var(--accent-ink); font-weight: 600; }
+.connector.connector-final::before { border-color: var(--accent); }
+
+.step .card { background: var(--surface); border-radius: var(--radius); }
+.step.is-off .card { opacity: .6; }
+/* catch-all: visually distinct so it can't be mistaken for "just the next
+   rule in the list" - it's the leftover case, not an ordinary item */
+.step.is-final .card { border-style: dashed; background: var(--surface-dim); }
+.otherwise-tag {
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--accent-ink); margin-bottom: 3px;
+}
+
+.card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.card-title { font-weight: 600; font-size: 15px; }
+.card-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.scope-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.scope-chip {
+  font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--muted);
+  background: var(--surface-dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
+}
+
+.condition { color: var(--muted); font-size: 14px; margin: 8px 0; }
+.trigger-words { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-left: 2px; vertical-align: middle; }
+.word {
+  font-size: 12.5px; background: var(--quote-bg); color: var(--accent-ink); border-radius: 6px;
+  padding: 1px 7px; font-weight: 500;
+}
+
+.answer { margin-top: 10px; }
+.answer-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--muted-2); margin-bottom: 5px;
+}
+.ai-note { font-size: 14px; color: var(--muted); }
+.ai-note b { color: var(--ink, inherit); font-weight: 600; }
+.ai-hint { display: block; margin-top: 4px; font-size: 13px; font-style: italic; color: var(--muted-2); }
+.ignore-note { font-size: 14px; color: var(--muted); border-left: 3px dashed var(--line); padding: 8px 12px; }
+.no-send-note { font-size: 12.5px; color: var(--muted-2); margin-top: 2px; }
+
+/* ---------- send-automatically switch ----------
+   A real checkbox, visually hidden, driving a styled pill via :has()/sibling
+   selectors - not a decorative copy. Submits the existing /flow/auto-send
+   form on change (see the inline onchange precedent already used here). */
+.auto-pill {
+  display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;
+  padding: 4px 10px 4px 4px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; cursor: pointer; color: var(--muted-2); border: 1px solid var(--line);
+}
+.auto-pill input[type="checkbox"] { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.auto-pill .dot-track {
+  width: 26px; height: 16px; border-radius: 999px; position: relative; flex-shrink: 0;
+  background: var(--muted-2); opacity: .5;
+}
+.auto-pill .dot-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
+  border-radius: 999px; background: #fff;
+}
+.auto-pill .pill-on-text { display: none; }
+.auto-pill .pill-off-text { display: inline; }
+.auto-pill:has(input:checked) { background: var(--auto-bg); color: var(--auto-ink); border-color: transparent; }
+.auto-pill:has(input:checked) .dot-track { background: var(--auto-dot); opacity: 1; }
+.auto-pill:has(input:checked) .dot-track::after { left: 12px; }
+.auto-pill:has(input:checked) .pill-on-text { display: inline; }
+.auto-pill:has(input:checked) .pill-off-text { display: none; }
+.auto-pill:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.off-chip {
+  font-size: 12px; font-weight: 600; color: var(--off-ink); background: var(--off-bg);
+  border-radius: 999px; padding: 4px 10px; flex-shrink: 0;
+}
+
+.delete-branch button {
+  background: transparent; border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 8px; font-size: 13px; line-height: 1; color: var(--off-ink);
+}
+
+/* ---------- chat ---------- */
+.chat-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: var(--surface); }
+.chat-card h2 { font-size: 14px; margin: 0 0 3px; }
+.chat-log { margin: 12px 0; display: flex; flex-direction: column; gap: 8px; }
+.chat-msg { font-size: 14px; max-width: 85%; }
+.chat-msg.user {
+  align-self: flex-end; background: var(--accent); color: #fff; padding: 8px 12px;
+  border-radius: 10px 10px 2px 10px;
+}
+.chat-msg.agent {
+  align-self: flex-start; border-left: 3px solid var(--accent); background: var(--quote-bg);
+  padding: 8px 12px; border-radius: 2px 10px 10px 10px;
+}
+.chat-msg.agent b { font-weight: 600; }
+.chat-input-row { display: flex; gap: 8px; margin-top: 4px; }
+.chat-input-row textarea { flex: 1; margin: 0; min-height: 40px; }
+.section-gap { height: 4px; }

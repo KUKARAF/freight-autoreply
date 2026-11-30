@@ -8,6 +8,6 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <main>{% block content %}{% endblock %}</main>
+  <main class="{% block main_class %}{% endblock %}">{% block content %}{% endblock %}</main>
 </body>
 </html>

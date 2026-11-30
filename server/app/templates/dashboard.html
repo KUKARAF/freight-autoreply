@@ -9,10 +9,69 @@
   <label class="inline"><input type="checkbox" name="enabled" onchange="this.form.requestSubmit()" {{ "checked" if auto_send }}> Send automatically</label>
 </form>
 {% endmacro %}
-{% set platform_labels = {"any": "Any", "timocom": "TIMOCOM", "transeu": "Trans.eu"} %}
-{% set match_labels = {"keywords": "message contains a word", "any": "any message"} %}
-{% set action_labels = {"template": "reply with fixed text", "llm": "AI reply", "ignore": "do not reply"} %}
-{% set otherwise_action_labels = {"none": "do nothing", "template": "reply with fixed text", "llm": "AI reply"} %}
+{% macro scope_chips(b) %}
+{% if b.platform != "any" or b.first_only %}
+<div class="scope-row">
+  {% if b.platform == "timocom" %}<span class="scope-chip">TIMOCOM only</span>{% endif %}
+  {% if b.platform == "transeu" %}<span class="scope-chip">Trans.eu only</span>{% endif %}
+  {% if b.first_only %}<span class="scope-chip">Their first message</span>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+{% macro condition_line(b) %}
+{% if b.match == "any" %}
+<div class="condition">Catches every message</div>
+{% else %}
+{% set words = b.keywords.split(',') | map('trim') | reject('equalto', '') | list %}
+<div class="condition">Catches messages with words like
+  <span class="trigger-words">{% for w in words %}<span class="word">{{ w }}</span>{% endfor %}</span>
+</div>
+{% endif %}
+{% endmacro %}
+{% macro answer_block(action, reply, instructions) %}
+{% if action == "template" %}
+<div class="answer">
+  <div class="answer-label">Reply with</div>
+  {% if reply %}<div class="quote">{{ reply }}</div>{% else %}<p class="muted">No reply text set yet</p>{% endif %}
+</div>
+{% elif action == "llm" %}
+<div class="answer">
+  <div class="answer-label">Reply with</div>
+  <div class="ai-note"><b>A reply written on the spot</b>, matching the message.{% if instructions %}
+    <span class="ai-hint">{{ instructions }}</span>{% endif %}
+  </div>
+</div>
+{% else %}
+<div class="answer">
+  <div class="ignore-note">Nothing gets sent — this one's left for you to answer yourself.</div>
+  <div class="no-send-note">No reply, so there's nothing to approve.</div>
+</div>
+{% endif %}
+{% endmacro %}
+{% macro auto_control(target, enabled, auto_send, action, csrf) %}
+{% if not enabled %}
+<span class="off-chip">Turned off</span>
+{% elif action not in ("ignore", "none") %}
+<form method="post" action="/flow/auto-send" class="inline">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="target" value="{{ target }}">
+  <label class="auto-pill">
+    <input type="checkbox" name="enabled" onchange="this.form.requestSubmit()" {{ "checked" if auto_send }}>
+    <span class="dot-track"></span>
+    <span class="pill-on-text">Sends right away</span>
+    <span class="pill-off-text">Waits for your OK</span>
+  </label>
+</form>
+{% endif %}
+{% endmacro %}
+{% macro delete_branch(target, csrf) %}
+<form method="post" action="/flow/delete-branch" class="inline delete-branch">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="target" value="{{ target }}">
+  <button type="submit" aria-label="Delete this rule" title="Delete this rule">🗑</button>
+</form>
+{% endmacro %}
+{% block main_class %}wide{% endblock %}
 {% block content %}
 <header class="row">
   <h1>Freight Auto-Reply</h1>
@@ -51,32 +110,96 @@
   {% endif %}
 </section>
 
-<section class="card">
-  <h2>Reply rules</h2>
-  <p class="muted">Rules are checked from the top. The first one that matches wins. Content is edited by
-    chatting with the agent below; "send automatically" is the one switch you flip directly, right here.</p>
-  {% for b in flow.branches %}
-  <fieldset class="card">
-    <legend>{{ "If" if loop.first else "Else if" }}{{ "" if b.enabled else " (off)" }}</legend>
-    <p><strong>{{ b.name or b.id }}</strong></p>
-    <p class="muted">
-      Platform: {{ platform_labels.get(b.platform, b.platform) }}{% if b.first_only %}, first message only{% endif %}
-      &middot; When: {{ match_labels.get(b.match, b.match) }}{% if b.match == "keywords" %} ({{ b.keywords }}){% endif %}
-      &middot; Then: {{ action_labels.get(b.action, b.action) }}
-    </p>
-    {% if b.action == "template" and b.reply %}<p class="quote">{{ b.reply }}</p>{% endif %}
-    {% if b.action == "llm" and b.instructions %}<p class="muted">AI instructions: {{ b.instructions }}</p>{% endif %}
-    {{ auto_send_toggle(b.id, b.auto_send, user.csrf) }}
-  </fieldset>
-  {% endfor %}
+<input type="radio" name="mobile-view" id="tab-rules" class="tab-radio" checked>
+<input type="radio" name="mobile-view" id="tab-chat" class="tab-radio">
+<div class="tabs" role="tablist">
+  <label class="tab" for="tab-rules">Rules</label>
+  <label class="tab" for="tab-chat">Chat</label>
+</div>
 
-  <fieldset class="card">
-    <legend>{{ "Otherwise" if flow.branches else "For every message" }}</legend>
-    <p class="muted">Then: {{ otherwise_action_labels.get(flow.otherwise.action, flow.otherwise.action) }}</p>
-    {% if flow.otherwise.action == "template" and flow.otherwise.reply %}<p class="quote">{{ flow.otherwise.reply }}</p>{% endif %}
-    {{ auto_send_toggle("otherwise", flow.otherwise.auto_send, user.csrf) }}
-  </fieldset>
+<div class="layout">
+
+<section class="panel panel-chat">
+<div class="chat-card">
+  <h2>Change the rules by typing</h2>
+  <p class="muted">Tell the agent what to change, add, remove or reorder, or how to update the company
+    instructions/AI notice below. It can never turn "send automatically" on or off; do that in the rules list.</p>
+  {% if chat_message or chat_reply or chat_error %}
+  <div class="chat-log">
+    {% if chat_message %}<div class="chat-msg user">{{ chat_message }}</div>{% endif %}
+    {% if chat_reply %}<div class="chat-msg agent">{{ chat_reply }}</div>{% endif %}
+    {% if chat_error %}<p class="error">{{ chat_error }}</p>{% endif %}
+  </div>
+  {% endif %}
+  <form method="post" action="/flow/chat" class="chat-input-row">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <textarea name="message" rows="2" required maxlength="4000"
+      placeholder="e.g. also reply in English if someone writes in English"></textarea>
+    <button class="primary">Send</button>
+  </form>
+</div>
 </section>
+
+<section class="panel panel-rules">
+
+  <div class="page-head">
+    <p class="eyebrow">Auto-reply rules</p>
+    <h1>What gets sent, and when</h1>
+    <p>Checked from top to bottom. The first rule that fits the message is the one that's used — the rest are skipped.</p>
+  </div>
+
+  <div class="sequence">
+
+    {% for b in flow.branches %}
+    <div class="step {{ "is-off" if not b.enabled }}">
+      <div class="card">
+        <div class="card-top">
+          <div>
+            <div class="card-title">{{ b.name or b.id }}</div>
+            {{ scope_chips(b) }}
+            {{ condition_line(b) }}
+          </div>
+          <div class="card-actions">
+            {{ auto_control(b.id, b.enabled, b.auto_send, b.action, user.csrf) }}
+            {{ delete_branch(b.id, user.csrf) }}
+          </div>
+        </div>
+        {{ answer_block(b.action, b.reply, b.instructions) }}
+      </div>
+    </div>
+
+    {% if not loop.last %}
+    <div class="connector"><span class="arrow">↳</span> If not this, check next:</div>
+    {% endif %}
+    {% endfor %}
+
+    {% if flow.branches %}
+    <div class="connector connector-final"><span class="arrow">↳</span> If none of the above matched:</div>
+    {% else %}
+    <div class="connector connector-final"><span class="arrow">↳</span> Applies to every message:</div>
+    {% endif %}
+
+    <div class="step is-final">
+      <div class="card">
+        <div class="card-top">
+          <div>
+            <div class="otherwise-tag">Otherwise</div>
+            <div class="card-title">Anything else</div>
+            <div class="condition">For every message none of the above cover</div>
+          </div>
+          <div class="card-actions">
+            {{ auto_control("otherwise", true, flow.otherwise.auto_send, flow.otherwise.action, user.csrf) }}
+          </div>
+        </div>
+        {{ answer_block(flow.otherwise.action, flow.otherwise.reply, "") }}
+      </div>
+    </div>
+
+  </div>
+
+</section>
+
+</div>
 
 <section class="card">
   <h2>AI</h2>
@@ -92,21 +215,6 @@
   <p class="muted">Placeholders for your text: {firstName} {senderName} {company} {loadingCity} {unloadingCity}
     (mostly TIMOCOM). If one has no value, the reply waits for approval.
     The system cannot check whether a freight is still open, so be careful with automatic "yes, it is available".</p>
-</section>
-
-<section class="card">
-  <h2>Edit your rules by chatting</h2>
-  <p class="muted">Tell the agent what to change, add, remove or reorder, or how to update the company
-    instructions/AI notice above. It can never turn "send automatically" on or off; do that above.</p>
-  {% if chat_message %}<p class="quote">{{ chat_message }}</p>{% endif %}
-  {% if chat_reply %}<p>{{ chat_reply }}</p>{% endif %}
-  {% if chat_error %}<p class="error">{{ chat_error }}</p>{% endif %}
-  <form method="post" action="/flow/chat">
-    <input type="hidden" name="csrf" value="{{ user.csrf }}">
-    <label>Message to the agent
-      <textarea name="message" rows="3" required maxlength="4000"></textarea></label>
-    <button class="primary">Send</button>
-  </form>
 </section>
 
 <section class="card">
