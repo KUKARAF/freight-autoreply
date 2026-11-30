@@ -42,9 +42,18 @@ def build_messages(flow: Flow, instructions: str, msg: DecideRequest) -> list[di
     ]
 
 
+def cost_cents(usage: dict, settings: Settings) -> int:
+    """What to actually bill the user for one call, in grosze. Already carries our markup."""
+    pln = (
+        usage.get("prompt_tokens", 0) / 1000 * settings.llm_price_input_pln_per_1k
+        + usage.get("completion_tokens", 0) / 1000 * settings.llm_price_output_pln_per_1k
+    )
+    return round(pln * 100)
+
+
 async def complete(
     client: httpx.AsyncClient, settings: Settings, flow: Flow, instructions: str, msg: DecideRequest
-) -> str | None:
+) -> tuple[str | None, dict]:
     if not settings.llm_api_key:
         raise LlmError("AI replies are not configured on the server")
     body = {
@@ -70,12 +79,14 @@ async def complete(
             timeout=settings.llm_timeout,
         )
         res.raise_for_status()
-        choice = res.json()["choices"][0]
+        payload = res.json()
+        choice = payload["choices"][0]
         text = THINKING.sub("", choice["message"]["content"] or "").strip()
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
         # The provider's own status is not passed on: its 402 is about our account, not the user's.
         raise LlmError(f"AI service error{f' (HTTP {status})' if status else ''}") from e
+    usage = payload.get("usage") or {}
     if choice.get("finish_reason") == "length" or not text or NO_REPLY in text:
-        return None
-    return text[:2000]
+        return None, usage
+    return text[:2000], usage

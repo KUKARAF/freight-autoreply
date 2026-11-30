@@ -60,7 +60,8 @@ class Oidc:
             "response_type": "code",
             "client_id": self.settings.oidc_client_id,
             "redirect_uri": self.redirect_uri,
-            "scope": "openid email profile",
+            # "groups" is required: it is what the allowed-groups check reads from the ID token.
+            "scope": "openid email profile groups",
             "state": state,
             "nonce": nonce,
             "code_challenge": challenge_for(verifier),

@@ -1,0 +1,25 @@
+services:
+  freight:
+    image: ghcr.io/kukaraf/freight-autoreply:latest
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - freight-data:/data
+    environment:
+      BASE_URL: https://freight.osmosis.page
+      OIDC_ISSUER: https://auth.osmosis.page/application/o/freight/
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
+      OIDC_ALLOWED_GROUPS: freight,authentik Admins
+      LLM_BASE_URL: https://litellm.osmosis.page/v1
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: privacy-qwen3.6-35b-a3b
+      LLM_DAILY_LIMIT: "50"
+      MONTHLY_CHARGE_PLN: "45"
+      LLM_PRICE_INPUT_PLN_PER_1K: "0.0006"
+      LLM_PRICE_OUTPUT_PLN_PER_1K: "0.006"
+      # Only this account can see /admin. Not a secret: it's an identity check, not a credential.
+      ADMIN_EMAIL: rafal.kuka94@gmail.com
+
+volumes:
+  freight-data:

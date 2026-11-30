@@ -1,8 +1,10 @@
+import asyncio
 import hmac
 import secrets
 import time
 import uuid
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -59,7 +61,24 @@ def create_app(
     settings = settings or Settings()
     db = Database(settings.database_path)
     templates = Jinja2Templates(directory=HERE / "templates")
-    app = FastAPI(title="Freight Auto-Reply", docs_url=None, redoc_url=None, openapi_url=None)
+
+    async def monthly_billing_loop():
+        cents = round(settings.monthly_charge_pln * 100)
+        while True:
+            db.charge_monthly_due(cents)
+            await asyncio.sleep(3600)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = asyncio.create_task(monthly_billing_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+
+    app = FastAPI(
+        title="Freight Auto-Reply", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     login_throttle = Throttle(10, 15 * 60)
     api_throttle = Throttle(60, 60)
@@ -93,7 +112,15 @@ def create_app(
             raise HTTPException(403, "invalid form token, reload the page")
         return user, form
 
+    def is_admin(user) -> bool:
+        return bool(settings.admin_email) and user["email"] == settings.admin_email.strip().lower()
+
+    def monthly_rate_pln(balance) -> float:
+        cents = balance["monthly_charge_cents"]
+        return (cents if cents is not None else round(settings.monthly_charge_pln * 100)) / 100
+
     def dashboard(request: Request, user, status: int = 200, **extra):
+        balance = db.balance(user["id"])
         return templates.TemplateResponse(
             request,
             "dashboard.html",
@@ -104,7 +131,11 @@ def create_app(
                 "llm_ready": bool(settings.llm_api_key),
                 "llm_used": db.llm_calls_today(user["id"]),
                 "llm_limit": settings.llm_daily_limit,
+                "balance_pln": balance["balance_cents"] / 100,
+                "allow_negative": bool(balance["allow_negative"]),
+                "monthly_charge_pln": monthly_rate_pln(balance),
                 "base_url": settings.base_url,
+                "is_admin": is_admin(user),
                 **extra,
             },
             status_code=status,
@@ -114,9 +145,13 @@ def create_app(
         async def ask(flow: Flow, instructions: str, m: DecideRequest):
             if not settings.llm_api_key:
                 raise llm.LlmError("AI replies are not configured on the server")
+            if not db.can_use_ai(user["id"]):
+                raise llm.LlmError("insufficient funds, top up your balance")
             if not db.take_llm_call(user["id"], settings.llm_daily_limit):
                 raise llm.LlmError("daily AI limit reached")
-            return await llm.complete(client, settings, flow, instructions, m)
+            text, usage = await llm.complete(client, settings, flow, instructions, m)
+            db.charge_usage(user["id"], llm.cost_cents(usage, settings))
+            return text
 
         return await decide(db.flow(user["id"]), msg, ask)
 
@@ -307,8 +342,58 @@ def create_app(
 
     @app.get("/billing")
     def billing(request: Request, user=Depends(current_user)):
+        balance = db.balance(user["id"])
         return templates.TemplateResponse(
-            request, "billing.html", {"user": user, "payment_url": settings.payment_url}
+            request,
+            "billing.html",
+            {
+                "user": user,
+                "payment_url": settings.payment_url,
+                "balance_pln": balance["balance_cents"] / 100,
+                "monthly_charge_pln": monthly_rate_pln(balance),
+            },
         )
+
+    # ---- admin (hardcoded to ADMIN_EMAIL, set in docker-compose.yml)
+
+    def require_admin(user):
+        if not is_admin(user):
+            raise HTTPException(403, "admin only")
+        return user
+
+    @app.get("/admin")
+    def admin_page(request: Request, user=Depends(current_user)):
+        require_admin(user)
+        return templates.TemplateResponse(
+            request,
+            "admin.html",
+            {
+                "user": user,
+                "accounts": db.all_accounts(),
+                "default_monthly_charge_pln": settings.monthly_charge_pln,
+            },
+        )
+
+    @app.post("/admin/deposit")
+    async def admin_deposit(data=Depends(checked_form)):
+        user, form = data
+        require_admin(user)
+        db.deposit(int(form["user_id"]), round(float(form["amount_pln"]) * 100))
+        return RedirectResponse("/admin", status_code=303)
+
+    @app.post("/admin/overdraft")
+    async def admin_overdraft(data=Depends(checked_form)):
+        user, form = data
+        require_admin(user)
+        db.set_allow_negative(int(form["user_id"]), form.get("allow") == "on")
+        return RedirectResponse("/admin", status_code=303)
+
+    @app.post("/admin/discount")
+    async def admin_discount(data=Depends(checked_form)):
+        user, form = data
+        require_admin(user)
+        raw = str(form.get("monthly_charge_pln", "")).strip()
+        db.set_monthly_charge(int(form["user_id"]), round(float(raw) * 100) if raw else None)
+        return RedirectResponse("/admin", status_code=303)
 
     return app

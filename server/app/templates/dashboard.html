@@ -8,7 +8,8 @@
   <h1>Freight Auto-Reply</h1>
   <form method="post" action="/logout" class="row">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">
-    <span class="muted">{{ user.email }}</span> <a href="/billing">Payment</a> <button>Log out</button>
+    <span class="muted">{{ user.email }}</span> <a href="/billing">Payment</a>
+    {% if is_admin %} <a href="/admin">Admin</a>{% endif %} <button>Log out</button>
   </form>
 </header>
 {% if message %}<p class="ok" role="status">{{ message }}</p>{% endif %}
@@ -88,7 +89,12 @@
 
   <section class="card">
     <h2>AI</h2>
-    {% if llm_ready %}<p class="muted">AI replies used today: {{ llm_used }} of {{ llm_limit }}.</p>
+    {% if llm_ready %}
+      <p class="muted">AI replies used today: {{ llm_used }} of {{ llm_limit }}.</p>
+      <p class="{{ "error" if balance_pln <= 0 and not allow_negative else "muted" }}">
+        Balance: {{ "%.2f"|format(balance_pln) }} PLN.
+        {% if balance_pln <= 0 and not allow_negative %}AI replies are paused until you <a href="/billing">top up</a>.{% endif %}
+      </p>
     {% else %}<p class="error">AI replies are not configured on the server yet. Rules with your own text work.</p>{% endif %}
     <label>About your company and how to answer
       <textarea name="prompt" rows="6" maxlength="4000">{{ flow.prompt }}</textarea></label>

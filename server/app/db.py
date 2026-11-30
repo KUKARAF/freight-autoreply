@@ -43,6 +43,21 @@ class Database:
             c.execute("PRAGMA journal_mode=WAL")
             self._drop_password_schema(c)
             c.executescript(SCHEMA)
+            self._add_billing_columns(c)
+
+    @staticmethod
+    def _add_billing_columns(c):
+        """Added after the first release; existing databases get these columns bolted on."""
+        existing = {row["name"] for row in c.execute("PRAGMA table_info(users)")}
+        for name, decl in (
+            ("balance_cents", "INTEGER NOT NULL DEFAULT 0"),
+            ("allow_negative", "INTEGER NOT NULL DEFAULT 0"),
+            ("charged_month", "TEXT NOT NULL DEFAULT ''"),
+            # NULL means "pay the standard monthly_charge_pln"; set only to grant a discount.
+            ("monthly_charge_cents", "INTEGER"),
+        ):
+            if name not in existing:
+                c.execute(f"ALTER TABLE users ADD COLUMN {name} {decl}")
 
     @staticmethod
     def _drop_password_schema(c):
@@ -75,13 +90,16 @@ class Database:
 
     def sign_in_user(self, subject: str, email: str) -> int:
         """Create the account on first sign-in; the provider's subject id is its identity."""
+        now = datetime.now(UTC)
         self.run(
-            "INSERT INTO users (sub, email, flow, created) VALUES (?, ?, ?, ?) "
+            "INSERT INTO users (sub, email, flow, created, charged_month) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT (sub) DO UPDATE SET email = excluded.email",
             subject,
             email.strip().lower(),
             default_flow().model_dump_json(),
-            int(time.time()),
+            int(now.timestamp()),
+            # Skip the signup month: the first monthly charge lands at the next month boundary.
+            now.strftime("%Y-%m"),
         )
         return self.one("SELECT id FROM users WHERE sub = ?", subject)["id"]
 
@@ -184,3 +202,47 @@ class Database:
             datetime.now(UTC).date().isoformat(),
         )
         return row["llm_calls"] if row else 0
+
+    # ---- balance / billing
+
+    def balance(self, user_id: int):
+        return self.one(
+            "SELECT balance_cents, allow_negative, monthly_charge_cents FROM users WHERE id = ?", user_id
+        )
+
+    def can_use_ai(self, user_id: int) -> bool:
+        row = self.balance(user_id)
+        return bool(row["allow_negative"]) or row["balance_cents"] > 0
+
+    def charge_usage(self, user_id: int, cost_cents: int) -> None:
+        """Deduct the cost of a completed AI call. Already incurred, so this can go negative."""
+        if cost_cents:
+            self.run("UPDATE users SET balance_cents = balance_cents - ? WHERE id = ?", cost_cents, user_id)
+
+    def deposit(self, user_id: int, amount_cents: int) -> None:
+        self.run("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", amount_cents, user_id)
+
+    def set_allow_negative(self, user_id: int, allow: bool) -> None:
+        self.run("UPDATE users SET allow_negative = ? WHERE id = ?", int(allow), user_id)
+
+    def set_monthly_charge(self, user_id: int, cents: int | None) -> None:
+        """A per-user discount. None resets the user to the standard monthly_charge_pln."""
+        self.run("UPDATE users SET monthly_charge_cents = ? WHERE id = ?", cents, user_id)
+
+    def all_accounts(self) -> list:
+        with self.connect() as c:
+            return c.execute(
+                "SELECT id, email, active, balance_cents, allow_negative, monthly_charge_cents "
+                "FROM users ORDER BY email"
+            ).fetchall()
+
+    def charge_monthly_due(self, default_cents: int) -> int:
+        """Charge every active user not yet charged this month, their own rate or the default."""
+        month = datetime.now(UTC).strftime("%Y-%m")
+        return self.run(
+            "UPDATE users SET balance_cents = balance_cents - COALESCE(monthly_charge_cents, ?), "
+            "charged_month = ? WHERE active = 1 AND charged_month != ?",
+            default_cents,
+            month,
+            month,
+        )

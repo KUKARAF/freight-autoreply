@@ -43,7 +43,10 @@ An account is created on first sign-in, only for members of an allowed group.
 | `OIDC_ALLOWED_GROUPS` | `freight,authentik Admins` (empty: nobody gets in) |
 
 Authentik: OAuth2/OpenID provider, client type **Public**, a **signing key** selected (RS256), redirect URI
-`https://freight.osmosis.page/auth/callback` (strict), scopes `openid email profile`; application slug `freight`.
+`https://freight.osmosis.page/auth/callback` (strict), scopes `openid email profile groups`; application
+slug `freight`. The provider's scope mappings must include the built-in **"authentik default OAuth
+Mapping: OpenID 'Groups'"** mapping — without it the ID token has no `groups` claim at all, so
+`OIDC_ALLOWED_GROUPS` can never match and sign-in is refused for every account, including admins.
 
 Sessions last 12 hours. **Removing someone in Authentik does not revoke their extension access key**:
 also run `docker compose exec freight python -m app.cli deactivate EMAIL` (`list`, `activate` also exist).
