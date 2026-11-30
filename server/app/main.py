@@ -287,6 +287,19 @@ def create_app(
         db.save_flow(user["id"], flow)
         return RedirectResponse("/?saved=true", status_code=303)
 
+    @app.post("/flow/delete-branch")
+    async def delete_branch(request: Request, data=Depends(checked_form)):
+        """Removes exactly one rule. Immediate, no LLM call, no agent involvement."""
+        user, form = data
+        target = str(form.get("target", ""))
+        flow = db.flow(user["id"])
+        before = len(flow.branches)
+        flow.branches = [b for b in flow.branches if b.id != target]
+        if len(flow.branches) == before:
+            return dashboard(request, user, status=404, error="That rule no longer exists.")
+        db.save_flow(user["id"], flow)
+        return RedirectResponse("/?saved=true", status_code=303)
+
     @app.post("/flow/chat")
     async def flow_chat(request: Request, data=Depends(checked_form)):
         """Conversational editing. The agent can never see or set auto_send; see agent.py."""

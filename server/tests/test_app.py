@@ -210,6 +210,7 @@ def test_pages_need_login_and_forms_need_csrf(env):
     login(client)
     assert client.post("/api-key", data={"csrf": "wrong"}).status_code == 403
     assert client.post("/flow/auto-send", data={}).status_code == 403
+    assert client.post("/flow/delete-branch", data={}).status_code == 403
     assert client.post("/flow/chat", data={}).status_code == 403
     assert "default-src 'none'" in client.get("/").headers["content-security-policy"]
 
@@ -326,6 +327,23 @@ def test_auto_send_toggle_is_immediate_and_has_no_llm_call(env):
 
     r = client.post("/flow/auto-send", data={"csrf": csrf, "target": "missing", "enabled": "on"})
     assert r.status_code == 404
+
+
+def test_delete_branch_is_immediate_and_has_no_llm_call(env):
+    client, db, fake = env
+    csrf = login(client)
+    a, b = (db.users_by_email(f"{n}@example.com")[0]["id"] for n in "ab")
+    branch_id = db.flow(a).branches[0].id
+
+    r = client.post("/flow/delete-branch", data={"csrf": csrf, "target": branch_id})
+    assert r.status_code == 200
+    assert db.flow(a).branches == []
+    assert db.flow(b) == default_flow()  # isolated between users
+    assert not fake.requests  # no LLM call involved
+
+    r = client.post("/flow/delete-branch", data={"csrf": csrf, "target": branch_id})
+    assert r.status_code == 404
+    assert "no longer exists" in r.text
 
 
 def tool_call_response(name, arguments, call_id="call-1"):
