@@ -5,8 +5,12 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 FROM python:3.13-slim-bookworm
-# Pick up Debian security fixes released after the base image was built.
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+# Pick up Debian security fixes released after the base image was built. BUILD_DATE changes daily
+# in CI (see ci.yml) so this layer, cached by digest otherwise, actually reruns instead of freezing
+# at whatever packages existed the first time the Dockerfile was built.
+ARG BUILD_DATE=unknown
+RUN echo "$BUILD_DATE" > /dev/null \
+ && apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
  && pip uninstall -y pip && useradd --uid 10001 --no-create-home app
 WORKDIR /app
 COPY --from=build /app/.venv .venv
