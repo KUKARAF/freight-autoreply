@@ -51,6 +51,41 @@ def cost_cents(usage: dict, settings: Settings) -> int:
     return round(pln * 100)
 
 
+def model_request_fields(settings: Settings) -> dict:
+    """Model-specific extra fields shared by every chat-completion call we make.
+
+    privacy-* models carry their no-retention and reasoning settings in the LiteLLM config.
+    """
+    if settings.llm_model.startswith("openrouter/"):
+        # Chat text is third-party personal data: no hosted provider may keep or train on it.
+        return {"provider": {"data_collection": "deny", "zdr": True}, "reasoning": {"enabled": False}}
+    if not settings.llm_model.startswith("privacy-"):
+        # Self-hosted Qwen: a short chat reply (or tool call) needs no chain of thought.
+        return {"chat_template_kwargs": {"enable_thinking": False}}
+    return {}
+
+
+def strip_thinking(text: str) -> str:
+    return THINKING.sub("", text or "").strip()
+
+
+async def post_chat(client: httpx.AsyncClient, settings: Settings, body: dict) -> dict:
+    """POST one chat-completion request; raises LlmError on any transport/shape problem."""
+    try:
+        res = await client.post(
+            f"{settings.llm_base_url.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+            json=body,
+            timeout=settings.llm_timeout,
+        )
+        res.raise_for_status()
+        return res.json()
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        # The provider's own status is not passed on: its 402 is about our account, not the user's.
+        raise LlmError(f"AI service error{f' (HTTP {status})' if status else ''}") from e
+
+
 async def complete(
     client: httpx.AsyncClient, settings: Settings, flow: Flow, instructions: str, msg: DecideRequest
 ) -> tuple[str | None, dict]:
@@ -62,30 +97,13 @@ async def complete(
         # Room to spare in case a model reasons although asked not to.
         "max_tokens": 1500,
         "temperature": 0.3,
-    }
-    # privacy-* models carry their no-retention and reasoning settings in the LiteLLM config.
-    if settings.llm_model.startswith("openrouter/"):
-        # Chat text is third-party personal data: no hosted provider may keep or train on it.
-        body["provider"] = {"data_collection": "deny", "zdr": True}
-        body["reasoning"] = {"enabled": False}
-    elif not settings.llm_model.startswith("privacy-"):
-        # Self-hosted Qwen: a short chat reply needs no chain of thought.
-        body["chat_template_kwargs"] = {"enable_thinking": False}
+    } | model_request_fields(settings)
+    payload = await post_chat(client, settings, body)
     try:
-        res = await client.post(
-            f"{settings.llm_base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-            json=body,
-            timeout=settings.llm_timeout,
-        )
-        res.raise_for_status()
-        payload = res.json()
         choice = payload["choices"][0]
-        text = THINKING.sub("", choice["message"]["content"] or "").strip()
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
-        status = getattr(getattr(e, "response", None), "status_code", None)
-        # The provider's own status is not passed on: its 402 is about our account, not the user's.
-        raise LlmError(f"AI service error{f' (HTTP {status})' if status else ''}") from e
+        text = strip_thinking(choice["message"]["content"] or "")
+    except (KeyError, IndexError, TypeError) as e:
+        raise LlmError("AI service error") from e
     usage = payload.get("usage") or {}
     if choice.get("finish_reason") == "length" or not text or NO_REPLY in text:
         return None, usage

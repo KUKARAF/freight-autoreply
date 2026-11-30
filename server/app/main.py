@@ -2,7 +2,6 @@ import asyncio
 import hmac
 import secrets
 import time
-import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,10 +13,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
-from . import llm
+from . import agent, llm
 from .db import LOGIN_SECONDS, SESSION_SECONDS, Database
 from .flow import decide
-from .models import Branch, DecideRequest, Decision, Flow, Otherwise
+from .models import DecideRequest, Decision, Flow
 from .oidc import Oidc, OidcError
 from .settings import Settings
 
@@ -267,55 +266,50 @@ def create_app(
     def home(request: Request, saved: bool = False, user=Depends(current_user)):
         return dashboard(request, user, message="Saved." if saved else "")
 
-    @app.post("/flow")
-    async def save_flow(request: Request, data=Depends(checked_form)):
-        """One form holds the whole flow; the pressed button says what else to do."""
+    @app.post("/flow/auto-send")
+    async def set_auto_send(request: Request, data=Depends(checked_form)):
+        """Flips exactly one auto_send flag. Immediate, no LLM call, no agent involvement."""
         user, form = data
-        op, _, target = str(form.get("op", "save")).partition(":")
-        checkbox = lambda name: name in form  # noqa: E731
-        text = lambda name, default="": str(form.get(name, default)).replace("\r\n", "\n").strip()  # noqa: E731
+        target = str(form.get("target", ""))
+        enabled = form.get("enabled") == "on"
+        flow = db.flow(user["id"])
+        if target == "otherwise":
+            flow.otherwise.auto_send = enabled
+        else:
+            branch = next((b for b in flow.branches if b.id == target), None)
+            if branch is None:
+                return dashboard(request, user, status=404, error="That rule no longer exists.")
+            branch.auto_send = enabled
         try:
-            branches = [
-                Branch(
-                    id=i,
-                    name=text(f"{i}.name"),
-                    enabled=checkbox(f"{i}.enabled"),
-                    platform=text(f"{i}.platform", "any"),
-                    first_only=checkbox(f"{i}.first_only"),
-                    match=text(f"{i}.match", "keywords"),
-                    keywords=text(f"{i}.keywords"),
-                    action=text(f"{i}.action", "template"),
-                    reply=text(f"{i}.reply"),
-                    instructions=text(f"{i}.instructions"),
-                    auto_send=text(f"{i}.send") == "auto",
-                )
-                for i in map(str, form.getlist("branch"))
-            ]
-            index = next((n for n, b in enumerate(branches) if b.id == target), None)
-            if op == "add":
-                branches.append(Branch(id=uuid.uuid4().hex[:12], name="New rule"))
-            elif op == "remove" and index is not None:
-                branches.pop(index)
-            elif op in ("up", "down") and index is not None:
-                other = index + (-1 if op == "up" else 1)
-                if 0 <= other < len(branches):
-                    branches[index], branches[other] = branches[other], branches[index]
-            flow = Flow(
-                branches=branches,
-                otherwise=Otherwise(
-                    action=text("otherwise.action", "none"),
-                    reply=text("otherwise.reply"),
-                    auto_send=text("otherwise.send") == "auto",
-                ),
-                prompt=text("prompt"),
-                disclosure=text("disclosure"),
-            )
+            flow = Flow.model_validate(flow.model_dump())
         except ValidationError as e:
-            first = e.errors()[0]
-            where = ".".join(map(str, first["loc"]))
-            return dashboard(request, user, status=422, error=f"Not saved. {where}: {first['msg']}")
+            return dashboard(request, user, status=422, error=f"Not saved. {e.errors()[0]['msg']}")
         db.save_flow(user["id"], flow)
         return RedirectResponse("/?saved=true", status_code=303)
+
+    @app.post("/flow/chat")
+    async def flow_chat(request: Request, data=Depends(checked_form)):
+        """Conversational editing. The agent can never see or set auto_send; see agent.py."""
+        user, form = data
+        message = str(form.get("message", "")).strip()
+        if not message:
+            return dashboard(request, user, status=422, error="Type a message for the agent.")
+        if not settings.llm_api_key:
+            return dashboard(request, user, status=503, chat_error="AI is not configured on the server")
+        if not db.can_use_ai(user["id"]):
+            return dashboard(request, user, status=503, chat_error="insufficient funds, top up your balance")
+        if not db.take_llm_call(user["id"], settings.llm_daily_limit):
+            return dashboard(request, user, status=503, chat_error="daily AI limit reached")
+        async with httpx.AsyncClient(transport=transport) as client:
+            try:
+                narration, updated_flow, usage = await agent.run_turn(
+                    client, settings, db.flow(user["id"]), message
+                )
+            except llm.LlmError as e:
+                return dashboard(request, user, status=503, chat_error=str(e))
+        db.charge_usage(user["id"], llm.cost_cents(usage, settings))
+        db.save_flow(user["id"], updated_flow)
+        return dashboard(request, user, chat_message=message, chat_reply=narration)
 
     @app.post("/test")
     async def try_message(request: Request, data=Depends(checked_form)):

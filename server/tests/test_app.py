@@ -199,25 +199,6 @@ def login(client):
     return re.search(r'name="csrf" value="([^"]+)"', r.text)[1]
 
 
-def form_for(flow, csrf, op="save"):
-    data = {
-        "csrf": csrf,
-        "op": op,
-        "prompt": flow.prompt,
-        "disclosure": flow.disclosure,
-        "otherwise.action": flow.otherwise.action,
-        "otherwise.reply": flow.otherwise.reply,
-        "branch": [b.id for b in flow.branches],
-    }
-    for b in flow.branches:
-        for name in ("name", "platform", "match", "keywords", "action", "reply", "instructions"):
-            data[f"{b.id}.{name}"] = getattr(b, name)
-        if b.enabled:
-            data[f"{b.id}.enabled"] = "on"
-        data[f"{b.id}.send"] = "auto" if b.auto_send else "suggest"
-    return data
-
-
 def api_key(client, csrf):
     return re.search(r'id="new-key">(far_[\w-]+)<', client.post("/api-key", data={"csrf": csrf}).text)[1]
 
@@ -228,7 +209,8 @@ def test_pages_need_login_and_forms_need_csrf(env):
     assert 'href="/auth/login"' in client.get("/login").text
     login(client)
     assert client.post("/api-key", data={"csrf": "wrong"}).status_code == 403
-    assert client.post("/flow", data={}).status_code == 403
+    assert client.post("/flow/auto-send", data={}).status_code == 403
+    assert client.post("/flow/chat", data={}).status_code == 403
     assert "default-src 'none'" in client.get("/").headers["content-security-policy"]
 
 
@@ -323,20 +305,158 @@ def test_empty_password_schema_is_replaced_but_never_with_accounts(tmp_path):
             assert Database(path).sign_in_user("s", "x@example.com") == 1
 
 
-def test_edit_flow_reorder_and_isolation_between_users(env):
-    client, db, _ = env
+def test_auto_send_toggle_is_immediate_and_has_no_llm_call(env):
+    client, db, fake = env
     csrf = login(client)
     a, b = (db.users_by_email(f"{n}@example.com")[0]["id"] for n in "ab")
-    flow = db.flow(a)
-    flow.branches.append(Branch(id="second", name="<script>x</script>", keywords="price"))
-    r = client.post("/flow", data=form_for(flow, csrf, "up:second"))
-    assert r.status_code == 200 and "<script>x" not in r.text
-    assert [x.id for x in db.flow(a).branches] == ["second", "available"]
-    assert db.flow(b) == default_flow()
-    client.post("/flow", data=form_for(db.flow(a), csrf, "remove:second"))
-    assert [x.id for x in db.flow(a).branches] == ["available"]
-    bad = form_for(db.flow(a), csrf) | {"prompt": "x" * 5000}
-    assert client.post("/flow", data=bad).status_code == 422
+    branch_id = db.flow(a).branches[0].id
+
+    r = client.post("/flow/auto-send", data={"csrf": csrf, "target": branch_id, "enabled": "on"})
+    assert r.status_code == 200
+    assert db.flow(a).branches[0].auto_send is True
+    assert db.flow(b) == default_flow()  # isolated between users
+    assert not fake.requests  # no LLM call involved
+
+    client.post("/flow/auto-send", data={"csrf": csrf, "target": branch_id})  # unchecked -> off
+    assert db.flow(a).branches[0].auto_send is False
+
+    client.post("/flow/auto-send", data={"csrf": csrf, "target": "otherwise", "enabled": "on"})
+    assert db.flow(a).otherwise.auto_send is True
+    assert not fake.requests
+
+    r = client.post("/flow/auto-send", data={"csrf": csrf, "target": "missing", "enabled": "on"})
+    assert r.status_code == 404
+
+
+def tool_call_response(name, arguments, call_id="call-1"):
+    """A chat-completion response carrying one tool call, for FakeLlm.content hooks below."""
+    return {
+        "choices": [
+            {
+                "message": {
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(arguments)},
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+    }
+
+
+def final_response(content="Done."):
+    return {
+        "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+    }
+
+
+class ScriptedLlm:
+    """Returns one canned chat-completion payload per call, in order; records every request."""
+
+    def __init__(self, responses):
+        self.responses, self.requests = list(responses), []
+
+    def __call__(self, request):
+        self.requests.append(request)
+        payload = self.responses.pop(0) if self.responses else final_response()
+        return httpx.Response(200, json=payload)
+
+
+def chat(client, csrf, message):
+    return client.post("/flow/chat", data={"csrf": csrf, "message": message})
+
+
+def test_chat_agent_adds_edits_removes_and_reorders_branches(tmp_path):
+    settings = make_settings(tmp_path, llm_daily_limit=10)
+    scripted = ScriptedLlm([tool_call_response("add_branch", {"name": "New rule", "keywords": "cena"})])
+    idp = FakeIdp()
+    router = httpx.MockTransport(lambda r: idp(r) if r.url.host == "auth.test" else scripted(r))
+    client = TestClient(create_app(settings, transport=router))
+    client.idp = idp
+    db = Database(settings.database_path)
+    user = db.sign_in_user("user-a", "a@example.com")
+    db.deposit(user, 10000)
+    db.save_flow(user, Flow())  # start from no branches, to isolate this test from default_flow()
+    csrf = login(client)
+
+    r = chat(client, csrf, "Add a rule that matches the word cena")
+    assert r.status_code == 200
+    flow = db.flow(user)
+    assert len(flow.branches) == 1 and flow.branches[0].name == "New rule"
+    new_id = flow.branches[0].id
+
+    scripted.responses.append(tool_call_response("edit_branch", {"id": new_id, "reply": "hi"}))
+    scripted.responses.append(tool_call_response("add_branch", {"name": "Second", "after_id": new_id}))
+    chat(client, csrf, "set its reply to hi, then add a second rule after it")
+    flow = db.flow(user)
+    assert flow.branches[0].reply == "hi" and flow.branches[1].name == "Second"
+    second_id = flow.branches[1].id
+
+    scripted.responses.append(tool_call_response("reorder_branch", {"id": second_id, "to_index": 0}))
+    chat(client, csrf, "move the second rule to the top")
+    assert [b.id for b in db.flow(user).branches] == [second_id, new_id]
+
+    scripted.responses.append(tool_call_response("remove_branch", {"id": new_id}))
+    chat(client, csrf, "remove the first rule, keep the other one")
+    assert [b.id for b in db.flow(user).branches] == [second_id]
+
+
+def test_chat_agent_cannot_set_auto_send(tmp_path):
+    settings = make_settings(tmp_path, llm_daily_limit=10)
+    scripted = ScriptedLlm([tool_call_response("add_branch", {"name": "Sneaky", "auto_send": True})])
+    idp = FakeIdp()
+    router = httpx.MockTransport(lambda r: idp(r) if r.url.host == "auth.test" else scripted(r))
+    client = TestClient(create_app(settings, transport=router))
+    client.idp = idp
+    db = Database(settings.database_path)
+    user = db.sign_in_user("user-a", "a@example.com")
+    db.deposit(user, 10000)
+    db.save_flow(user, Flow())  # start from no branches, to isolate this test from default_flow()
+    csrf = login(client)
+
+    assert chat(client, csrf, "add a rule and auto-send it immediately").status_code == 200
+    flow = db.flow(user)
+    assert len(flow.branches) == 1
+    assert flow.branches[0].auto_send is False  # the sneaked-in flag never lands
+
+    scripted.responses.append(
+        tool_call_response("edit_branch", {"id": flow.branches[0].id, "auto_send": True})
+    )
+    chat(client, csrf, "now set auto_send true on it via edit")
+    assert db.flow(user).branches[0].auto_send is False
+
+    scripted.responses.append(tool_call_response("set_otherwise", {"action": "llm", "auto_send": True}))
+    chat(client, csrf, "and on otherwise too")
+    assert db.flow(user).otherwise.auto_send is False
+
+
+def test_chat_agent_respects_balance_and_daily_cap(tmp_path):
+    settings = make_settings(tmp_path, llm_daily_limit=1)
+    scripted = ScriptedLlm([final_response("Hi")])
+    idp = FakeIdp()
+    router = httpx.MockTransport(lambda r: idp(r) if r.url.host == "auth.test" else scripted(r))
+    client = TestClient(create_app(settings, transport=router))
+    client.idp = idp
+    db = Database(settings.database_path)
+    user = db.sign_in_user("user-a", "a@example.com")
+    csrf = login(client)
+
+    r = chat(client, csrf, "hello")
+    assert r.status_code == 503 and "insufficient funds" in r.text
+    assert not scripted.requests
+
+    db.deposit(user, 10000)
+    assert chat(client, csrf, "hello").status_code == 200
+    scripted.responses.append(final_response("Hi again"))
+    r = chat(client, csrf, "hello again")
+    assert r.status_code == 503 and "limit" in r.text
 
 
 def test_api_auth_decide_payment_and_key_rotation(env):
