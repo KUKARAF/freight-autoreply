@@ -239,7 +239,7 @@ try {
     'flow.branches[0].reply = \'Tak <&> "ok"\'',
     "db.save_flow(uid, flow)",
   ].join("\n"));
-  execFileSync("uv", ["run", "python", seedScript], uv);
+  execFileSync("uv", ["run", "python", seedScript], { ...uv, env: { ...uv.env, PYTHONPATH: uv.cwd } });
   await driver.navigate().refresh();
   await click("label.auto-pill");
   await find("p.ok");
