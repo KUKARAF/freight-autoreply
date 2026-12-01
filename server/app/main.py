@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import hmac
 import secrets
 import time
@@ -13,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
-from . import agent, llm
+from . import agent, i18n, llm
 from .db import LOGIN_SECONDS, SESSION_SECONDS, Database
 from .flow import decide
 from .models import DecideRequest, Decision, Flow
@@ -60,6 +61,24 @@ def create_app(
     settings = settings or Settings()
     db = Database(settings.database_path)
     templates = Jinja2Templates(directory=HERE / "templates")
+
+    def current_lang(request: Request) -> str:
+        lang = request.cookies.get("lang", i18n.DEFAULT_LANG)
+        return lang if lang in i18n.SUPPORTED else i18n.DEFAULT_LANG
+
+    def render(request: Request, template: str, context: dict, status_code: int = 200):
+        lang = current_lang(request)
+        return templates.TemplateResponse(
+            request,
+            template,
+            {
+                **context,
+                "lang": lang,
+                "t": functools.partial(i18n.t, lang),
+                "path": request.url.path,
+            },
+            status_code=status_code,
+        )
 
     async def monthly_billing_loop():
         cents = round(settings.monthly_charge_pln * 100)
@@ -120,7 +139,7 @@ def create_app(
 
     def dashboard(request: Request, user, status: int = 200, **extra):
         balance = db.balance(user["id"])
-        return templates.TemplateResponse(
+        return render(
             request,
             "dashboard.html",
             {
@@ -193,7 +212,7 @@ def create_app(
     # ---- Web UI
 
     def login_view(request: Request, error: str = "", status: int = 200):
-        return templates.TemplateResponse(
+        return render(
             request,
             "login.html",
             {"error": error, "configured": bool(settings.oidc_client_id)},
@@ -207,17 +226,26 @@ def create_app(
     def login_page(request: Request):
         return login_view(request)
 
+    @app.get("/language")
+    def set_language(lang: str = i18n.DEFAULT_LANG, next: str = "/"):
+        lang = lang if lang in i18n.SUPPORTED else i18n.DEFAULT_LANG
+        safe_next = next if next.startswith("/") and not next.startswith("//") and "://" not in next else "/"
+        response = RedirectResponse(safe_next, status_code=303)
+        response.set_cookie("lang", lang, max_age=365 * 24 * 3600, path="/", httponly=False, samesite="lax")
+        return response
+
     @app.get("/auth/login")
     async def sso_start(request: Request):
+        lang = current_lang(request)
         if not settings.oidc_client_id:
-            return login_view(request, "Single sign-on is not set up on the server yet.", 503)
+            return login_view(request, i18n.t(lang, "Single sign-on is not set up on the server yet."), 503)
         if not login_throttle.allow(client_ip(request)):
-            return login_view(request, "Too many attempts. Try again in 15 minutes.", 429)
+            return login_view(request, i18n.t(lang, "Too many attempts. Try again in 15 minutes."), 429)
         state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
         try:
             url = await oidc.authorize_url(state, nonce, verifier)
         except OidcError as e:
-            return login_view(request, f"Sign-in is unavailable: {e}", 502)
+            return login_view(request, i18n.t(lang, "Sign-in is unavailable: {e}", e=e), 502)
         db.start_login(state, verifier, nonce)
         response = RedirectResponse(url, status_code=303)
         # Ties the attempt to this browser, so nobody can be signed in with someone else's link.
@@ -226,6 +254,8 @@ def create_app(
 
     @app.get("/auth/callback")
     async def sso_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        lang = current_lang(request)
+
         def fail(message: str, status: int):
             response = login_view(request, message, status)
             response.delete_cookie("sso_state", path="/auth")
@@ -233,19 +263,25 @@ def create_app(
 
         cookie = request.cookies.get("sso_state", "")
         if not state or not hmac.compare_digest(cookie.encode(), state.encode()):
-            return fail("That sign-in attempt expired or started in another browser. Try again.", 400)
+            return fail(
+                i18n.t(
+                    lang,
+                    "That sign-in attempt expired or started in another browser. Try again.",
+                ),
+                400,
+            )
         pending = db.take_login(state)
         if not pending:
-            return fail("That sign-in attempt expired. Try again.", 400)
+            return fail(i18n.t(lang, "That sign-in attempt expired. Try again."), 400)
         if error or not code:
-            return fail("Sign-in was cancelled or refused.", 403)
+            return fail(i18n.t(lang, "Sign-in was cancelled or refused."), 403)
         try:
             claims = await oidc.sign_in(code, pending["verifier"], pending["nonce"])
         except OidcError as e:
-            return fail(f"Sign-in failed: {e}", 502)
+            return fail(i18n.t(lang, "Sign-in failed: {e}", e=e), 502)
         groups = claims.get("groups")
         if not allowed_groups.intersection(groups if isinstance(groups, list) else []):
-            return fail("Your account has no access to this app. Ask the administrator.", 403)
+            return fail(i18n.t(lang, "Your account has no access to this app. Ask the administrator."), 403)
         email = str(claims.get("email") or claims.get("preferred_username") or claims["sub"])[:200]
         user_id = db.sign_in_user(str(claims["sub"])[:300], email)
         response = RedirectResponse("/", status_code=303)
@@ -264,7 +300,8 @@ def create_app(
 
     @app.get("/")
     def home(request: Request, saved: bool = False, user=Depends(current_user)):
-        return dashboard(request, user, message="Saved." if saved else "")
+        message = i18n.t(current_lang(request), "Saved.") if saved else ""
+        return dashboard(request, user, message=message)
 
     @app.post("/flow/auto-send")
     async def set_auto_send(request: Request, data=Depends(checked_form)):
@@ -278,12 +315,18 @@ def create_app(
         else:
             branch = next((b for b in flow.branches if b.id == target), None)
             if branch is None:
-                return dashboard(request, user, status=404, error="That rule no longer exists.")
+                return dashboard(
+                    request,
+                    user,
+                    status=404,
+                    error=i18n.t(current_lang(request), "That rule no longer exists."),
+                )
             branch.auto_send = enabled
         try:
             flow = Flow.model_validate(flow.model_dump())
         except ValidationError as e:
-            return dashboard(request, user, status=422, error=f"Not saved. {e.errors()[0]['msg']}")
+            msg = i18n.t(current_lang(request), "Not saved. {msg}", msg=e.errors()[0]["msg"])
+            return dashboard(request, user, status=422, error=msg)
         db.save_flow(user["id"], flow)
         return RedirectResponse("/?saved=true", status_code=303)
 
@@ -296,7 +339,12 @@ def create_app(
         before = len(flow.branches)
         flow.branches = [b for b in flow.branches if b.id != target]
         if len(flow.branches) == before:
-            return dashboard(request, user, status=404, error="That rule no longer exists.")
+            return dashboard(
+                request,
+                user,
+                status=404,
+                error=i18n.t(current_lang(request), "That rule no longer exists."),
+            )
         db.save_flow(user["id"], flow)
         return RedirectResponse("/?saved=true", status_code=303)
 
@@ -304,15 +352,23 @@ def create_app(
     async def flow_chat(request: Request, data=Depends(checked_form)):
         """Conversational editing. The agent can never see or set auto_send; see agent.py."""
         user, form = data
+        lang = current_lang(request)
         message = str(form.get("message", "")).strip()
         if not message:
-            return dashboard(request, user, status=422, error="Type a message for the agent.")
+            return dashboard(request, user, status=422, error=i18n.t(lang, "Type a message for the agent."))
         if not settings.llm_api_key:
-            return dashboard(request, user, status=503, chat_error="AI is not configured on the server")
+            return dashboard(
+                request, user, status=503, chat_error=i18n.t(lang, "AI is not configured on the server")
+            )
         if not db.can_use_ai(user["id"]):
-            return dashboard(request, user, status=503, chat_error="insufficient funds, top up your balance")
+            return dashboard(
+                request,
+                user,
+                status=503,
+                chat_error=i18n.t(lang, "insufficient funds, top up your balance"),
+            )
         if not db.take_llm_call(user["id"], settings.llm_daily_limit):
-            return dashboard(request, user, status=503, chat_error="daily AI limit reached")
+            return dashboard(request, user, status=503, chat_error=i18n.t(lang, "daily AI limit reached"))
         async with httpx.AsyncClient(transport=transport) as client:
             try:
                 narration, updated_flow, usage = await agent.run_turn(
@@ -334,7 +390,9 @@ def create_app(
                 isFirst="is_first" in form,
             )
         except ValidationError:
-            return dashboard(request, user, status=422, error="Type a message to test.")
+            return dashboard(
+                request, user, status=422, error=i18n.t(current_lang(request), "Type a message to test.")
+            )
         async with httpx.AsyncClient(transport=transport) as client:
             try:
                 result, error = await run_flow(user, msg, client), ""
@@ -350,7 +408,7 @@ def create_app(
     @app.get("/billing")
     def billing(request: Request, user=Depends(current_user)):
         balance = db.balance(user["id"])
-        return templates.TemplateResponse(
+        return render(
             request,
             "billing.html",
             {
@@ -371,7 +429,7 @@ def create_app(
     @app.get("/admin")
     def admin_page(request: Request, user=Depends(current_user)):
         require_admin(user)
-        return templates.TemplateResponse(
+        return render(
             request,
             "admin.html",
             {

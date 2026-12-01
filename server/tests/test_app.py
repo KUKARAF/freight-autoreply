@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.db import Database
 from app.flow import decide, keywords_match
+from app.i18n import t
 from app.llm import complete
 from app.main import create_app
 from app.models import Branch, DecideRequest, Flow, Otherwise, default_flow
@@ -343,7 +344,7 @@ def test_delete_branch_is_immediate_and_has_no_llm_call(env):
 
     r = client.post("/flow/delete-branch", data={"csrf": csrf, "target": branch_id})
     assert r.status_code == 404
-    assert "no longer exists" in r.text
+    assert "Ta reguła już nie istnieje." in r.text
 
 
 def tool_call_response(name, arguments, call_id="call-1"):
@@ -467,14 +468,14 @@ def test_chat_agent_respects_balance_and_daily_cap(tmp_path):
     csrf = login(client)
 
     r = chat(client, csrf, "hello")
-    assert r.status_code == 503 and "insufficient funds" in r.text
+    assert r.status_code == 503 and "za mało środków" in r.text
     assert not scripted.requests
 
     db.deposit(user, 10000)
     assert chat(client, csrf, "hello").status_code == 200
     scripted.responses.append(final_response("Hi again"))
     r = chat(client, csrf, "hello again")
-    assert r.status_code == 503 and "limit" in r.text
+    assert r.status_code == 503 and "dzienny limit AI" in r.text
 
 
 def test_api_auth_decide_payment_and_key_rotation(env):
@@ -629,3 +630,48 @@ def test_model_specific_request_fields(model, extra):
     assert text == "Hello!" and usage == {"prompt_tokens": 8000, "completion_tokens": 1000}
     sent = json.loads(fake.requests[0].content)
     assert set(sent) - {"model", "messages", "max_tokens", "temperature"} == extra
+
+
+def test_ui_defaults_to_polish_and_language_switcher_persists(env):
+    client, *_ = env
+    r = client.get("/login")
+    assert "Zaloguj się przez SSO" in r.text and '<html lang="pl">' in r.text
+    assert "Log in with SSO" not in r.text
+
+    r = client.get("/language?lang=en&next=/login", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert r.cookies["lang"] == "en"
+    r = client.get("/login")
+    assert "Log in with SSO" in r.text and '<html lang="en">' in r.text
+
+    login(client)
+    assert "Try a message" in client.get("/").text
+
+    client.get("/language?lang=pl&next=/")
+    r = client.get("/")
+    assert "Przetestuj wiadomość" in r.text and "Try a message" not in r.text
+
+
+def test_language_route_rejects_garbage_lang_and_open_redirects(env):
+    client, *_ = env
+    r = client.get("/language?lang=xx&next=/login", follow_redirects=False)
+    assert r.cookies["lang"] == "pl" and r.headers["location"] == "/login"
+    assert "Zaloguj się przez SSO" in client.get("/login").text
+
+    for bad in ("https://evil.example", "//evil.example", "http://evil.example/x"):
+        r = client.get(f"/language?lang=en&next={bad}", follow_redirects=False)
+        assert r.headers["location"] == "/"
+
+
+def test_i18n_placeholder_braces_in_user_help_text_survive():
+    key = (
+        "Placeholders for your text: {firstName} {senderName} {company} {loadingCity} {unloadingCity} "
+        "(mostly TIMOCOM). If one has no value, the reply waits for approval. "
+        "The system cannot check whether a freight is still open, "
+        'so be careful with automatic "yes, it is available".'
+    )
+    assert "{firstName}" in t("pl", key) and "{loadingCity}" in t("pl", key)
+    assert t("pl", "AI replies used today: {used} of {limit}.", used=3, limit=50) == (
+        "Odpowiedzi AI użyte dzisiaj: 3 z 50."
+    )
+    assert t("en", "Saved.") == "Saved." and t("pl", "Untranslated new string") == "Untranslated new string"

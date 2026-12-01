@@ -6,24 +6,24 @@
 <form method="post" action="/flow/auto-send" class="inline auto-send">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="target" value="{{ target }}">
-  <label class="inline"><input type="checkbox" name="enabled" onchange="this.form.requestSubmit()" {{ "checked" if auto_send }}> Send automatically</label>
+  <label class="inline"><input type="checkbox" name="enabled" onchange="this.form.requestSubmit()" {{ "checked" if auto_send }}> {{ t("Send automatically") }}</label>
 </form>
 {% endmacro %}
 {% macro scope_chips(b) %}
 {% if b.platform != "any" or b.first_only %}
 <div class="scope-row">
-  {% if b.platform == "timocom" %}<span class="scope-chip">TIMOCOM only</span>{% endif %}
-  {% if b.platform == "transeu" %}<span class="scope-chip">Trans.eu only</span>{% endif %}
-  {% if b.first_only %}<span class="scope-chip">Their first message</span>{% endif %}
+  {% if b.platform == "timocom" %}<span class="scope-chip">{{ t("TIMOCOM only") }}</span>{% endif %}
+  {% if b.platform == "transeu" %}<span class="scope-chip">{{ t("Trans.eu only") }}</span>{% endif %}
+  {% if b.first_only %}<span class="scope-chip">{{ t("Their first message") }}</span>{% endif %}
 </div>
 {% endif %}
 {% endmacro %}
 {% macro condition_line(b) %}
 {% if b.match == "any" %}
-<div class="condition">Catches every message</div>
+<div class="condition">{{ t("Catches every message") }}</div>
 {% else %}
 {% set words = b.keywords.split(',') | map('trim') | reject('equalto', '') | list %}
-<div class="condition">Catches messages with words like
+<div class="condition">{{ t("Catches messages with words like") }}
   <span class="trigger-words">{% for w in words %}<span class="word">{{ w }}</span>{% endfor %}</span>
 </div>
 {% endif %}
@@ -31,26 +31,26 @@
 {% macro answer_block(action, reply, instructions) %}
 {% if action == "template" %}
 <div class="answer">
-  <div class="answer-label">Reply with</div>
-  {% if reply %}<div class="quote">{{ reply }}</div>{% else %}<p class="muted">No reply text set yet</p>{% endif %}
+  <div class="answer-label">{{ t("Reply with") }}</div>
+  {% if reply %}<div class="quote">{{ reply }}</div>{% else %}<p class="muted">{{ t("No reply text set yet") }}</p>{% endif %}
 </div>
 {% elif action == "llm" %}
 <div class="answer">
-  <div class="answer-label">Reply with</div>
-  <div class="ai-note"><b>A reply written on the spot</b>, matching the message.{% if instructions %}
+  <div class="answer-label">{{ t("Reply with") }}</div>
+  <div class="ai-note"><b>{{ t("A reply written on the spot") }}</b>{{ t(", matching the message.") }}{% if instructions %}
     <span class="ai-hint">{{ instructions }}</span>{% endif %}
   </div>
 </div>
 {% else %}
 <div class="answer">
-  <div class="ignore-note">Nothing gets sent — this one's left for you to answer yourself.</div>
-  <div class="no-send-note">No reply, so there's nothing to approve.</div>
+  <div class="ignore-note">{{ t("Nothing gets sent — this one's left for you to answer yourself.") }}</div>
+  <div class="no-send-note">{{ t("No reply, so there's nothing to approve.") }}</div>
 </div>
 {% endif %}
 {% endmacro %}
 {% macro auto_control(target, enabled, auto_send, action, csrf) %}
 {% if not enabled %}
-<span class="off-chip">Turned off</span>
+<span class="off-chip">{{ t("Turned off") }}</span>
 {% elif action not in ("ignore", "none") %}
 <form method="post" action="/flow/auto-send" class="inline">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -58,8 +58,8 @@
   <label class="auto-pill">
     <input type="checkbox" name="enabled" onchange="this.form.requestSubmit()" {{ "checked" if auto_send }}>
     <span class="dot-track"></span>
-    <span class="pill-on-text">Sends right away</span>
-    <span class="pill-off-text">Waits for your OK</span>
+    <span class="pill-on-text">{{ t("Sends right away") }}</span>
+    <span class="pill-off-text">{{ t("Waits for your OK") }}</span>
   </label>
 </form>
 {% endif %}
@@ -68,7 +68,7 @@
 <form method="post" action="/flow/delete-branch" class="inline delete-branch">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="target" value="{{ target }}">
-  <button type="submit" aria-label="Delete this rule" title="Delete this rule">🗑</button>
+  <button type="submit" aria-label="{{ t('Delete this rule') }}" title="{{ t('Delete this rule') }}">🗑</button>
 </form>
 {% endmacro %}
 {% block main_class %}wide{% endblock %}
@@ -77,35 +77,35 @@
   <h1>Freight Auto-Reply</h1>
   <form method="post" action="/logout" class="row">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">
-    <span class="muted">{{ user.email }}</span> <a href="/billing">Payment</a>
-    {% if is_admin %} <a href="/admin">Admin</a>{% endif %} <button>Log out</button>
+    <span class="muted">{{ user.email }}</span> <a href="/billing">{{ t("Payment") }}</a>
+    {% if is_admin %} <a href="/admin">{{ t("Admin") }}</a>{% endif %} <button>{{ t("Log out") }}</button>
   </form>
 </header>
 {% if message %}<p class="ok" role="status">{{ message }}</p>{% endif %}
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-{% if not user.active %}<p class="error">Your account is paused. <a href="/billing">Payment</a></p>{% endif %}
+{% if not user.active %}<p class="error">{{ t("Your account is paused.") }} <a href="/billing">{{ t("Payment") }}</a></p>{% endif %}
 
 <section class="card">
-  <h2>Try a message</h2>
+  <h2>{{ t("Try a message") }}</h2>
   <form method="post" action="/test">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">
-    <label>Incoming message
-      <textarea name="text" rows="2" required maxlength="4000">{{ test_input.text if test_input else "Hello, is this freight still available?" }}</textarea></label>
+    <label>{{ t("Incoming message") }}
+      <textarea name="text" rows="2" required maxlength="4000">{{ test_input.text if test_input else t("Hello, is this freight still available?") }}</textarea></label>
     <div class="row">
-      <label>Platform {{ options("platform", test_input.platform if test_input else "timocom", [("timocom", "TIMOCOM"), ("transeu", "Trans.eu")]) }}</label>
-      <label class="inline"><input type="checkbox" name="is_first" {{ "checked" if not test_input or test_input.isFirst }}> First message in the chat</label>
-      <button class="primary">Test</button>
+      <label>{{ t("Platform") }} {{ options("platform", test_input.platform if test_input else "timocom", [("timocom", "TIMOCOM"), ("transeu", "Trans.eu")]) }}</label>
+      <label class="inline"><input type="checkbox" name="is_first" {{ "checked" if not test_input or test_input.isFirst }}> {{ t("First message in the chat") }}</label>
+      <button class="primary">{{ t("Test") }}</button>
     </div>
-    <p class="muted">Uses your saved rules. Nothing is sent to anyone.</p>
+    <p class="muted">{{ t("Uses your saved rules. Nothing is sent to anyone.") }}</p>
   </form>
   {% if test_error %}<p class="error">{{ test_error }}</p>{% endif %}
   {% if test_result %}
   <div class="result" id="test-result">
     {% if test_result.action == "reply" %}
       <p class="quote">{{ test_result.text }}</p>
-      <p><strong>{{ "Would be sent automatically" if test_result.autoSend else "Would wait for your approval" }}</strong></p>
-    {% else %}<p><strong>No reply</strong></p>{% endif %}
-    <p class="muted">Why: {{ test_result.source }}{% if test_result.note %} ({{ test_result.note }}){% endif %}</p>
+      <p><strong>{{ t("Would be sent automatically") if test_result.autoSend else t("Would wait for your approval") }}</strong></p>
+    {% else %}<p><strong>{{ t("No reply") }}</strong></p>{% endif %}
+    <p class="muted">{{ t("Why: {source}", source=test_result.source) }}{% if test_result.note %} ({{ test_result.note }}){% endif %}</p>
   </div>
   {% endif %}
 </section>
@@ -113,17 +113,16 @@
 <input type="radio" name="mobile-view" id="tab-rules" class="tab-radio" checked>
 <input type="radio" name="mobile-view" id="tab-chat" class="tab-radio">
 <div class="tabs" role="tablist">
-  <label class="tab" for="tab-rules">Rules</label>
-  <label class="tab" for="tab-chat">Chat</label>
+  <label class="tab" for="tab-rules">{{ t("Rules") }}</label>
+  <label class="tab" for="tab-chat">{{ t("Chat") }}</label>
 </div>
 
 <div class="layout">
 
 <section class="panel panel-chat">
 <div class="chat-card">
-  <h2>Change the rules by typing</h2>
-  <p class="muted">Tell the agent what to change, add, remove or reorder, or how to update the company
-    instructions/AI notice below. It can never turn "send automatically" on or off; do that in the rules list.</p>
+  <h2>{{ t("Change the rules by typing") }}</h2>
+  <p class="muted">{{ t('Tell the agent what to change, add, remove or reorder, or how to update the company instructions/AI notice below. It can never turn "send automatically" on or off; do that in the rules list.') }}</p>
   {% if chat_message or chat_reply or chat_error %}
   <div class="chat-log">
     {% if chat_message %}<div class="chat-msg user">{{ chat_message }}</div>{% endif %}
@@ -134,8 +133,8 @@
   <form method="post" action="/flow/chat" class="chat-input-row">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">
     <textarea name="message" rows="2" required maxlength="4000"
-      placeholder="e.g. also reply in English if someone writes in English"></textarea>
-    <button class="primary">Send</button>
+      placeholder="{{ t('e.g. also reply in English if someone writes in English') }}"></textarea>
+    <button class="primary">{{ t("Send") }}</button>
   </form>
 </div>
 </section>
@@ -143,9 +142,9 @@
 <section class="panel panel-rules">
 
   <div class="page-head">
-    <p class="eyebrow">Auto-reply rules</p>
-    <h1>What gets sent, and when</h1>
-    <p>Checked from top to bottom. The first rule that fits the message is the one that's used — the rest are skipped.</p>
+    <p class="eyebrow">{{ t("Auto-reply rules") }}</p>
+    <h1>{{ t("What gets sent, and when") }}</h1>
+    <p>{{ t("Checked from top to bottom. The first rule that fits the message is the one that's used — the rest are skipped.") }}</p>
   </div>
 
   <div class="sequence">
@@ -169,23 +168,23 @@
     </div>
 
     {% if not loop.last %}
-    <div class="connector"><span class="arrow">↳</span> If not this, check next:</div>
+    <div class="connector"><span class="arrow">↳</span> {{ t("If not this, check next:") }}</div>
     {% endif %}
     {% endfor %}
 
     {% if flow.branches %}
-    <div class="connector connector-final"><span class="arrow">↳</span> If none of the above matched:</div>
+    <div class="connector connector-final"><span class="arrow">↳</span> {{ t("If none of the above matched:") }}</div>
     {% else %}
-    <div class="connector connector-final"><span class="arrow">↳</span> Applies to every message:</div>
+    <div class="connector connector-final"><span class="arrow">↳</span> {{ t("Applies to every message:") }}</div>
     {% endif %}
 
     <div class="step is-final">
       <div class="card">
         <div class="card-top">
           <div>
-            <div class="otherwise-tag">Otherwise</div>
-            <div class="card-title">Anything else</div>
-            <div class="condition">For every message none of the above cover</div>
+            <div class="otherwise-tag">{{ t("Otherwise") }}</div>
+            <div class="card-title">{{ t("Anything else") }}</div>
+            <div class="condition">{{ t("For every message none of the above cover") }}</div>
           </div>
           <div class="card-actions">
             {{ auto_control("otherwise", true, flow.otherwise.auto_send, flow.otherwise.action, user.csrf) }}
@@ -202,32 +201,31 @@
 </div>
 
 <section class="card">
-  <h2>AI</h2>
+  <h2>{{ t("AI") }}</h2>
   {% if llm_ready %}
-    <p class="muted">AI replies used today: {{ llm_used }} of {{ llm_limit }}.</p>
+    <p class="muted">{{ t("AI replies used today: {used} of {limit}.", used=llm_used, limit=llm_limit) }}</p>
     <p class="{{ "error" if balance_pln <= 0 and not allow_negative else "muted" }}">
-      Balance: {{ "%.2f"|format(balance_pln) }} PLN.
-      {% if balance_pln <= 0 and not allow_negative %}AI replies are paused until you <a href="/billing">top up</a>.{% endif %}
+      {{ t("Balance: {amount} PLN.", amount=("%.2f"|format(balance_pln))) }}
+      {% if balance_pln <= 0 and not allow_negative %}{{ t("AI replies are paused until you {link}.",
+        link=('<a href="/billing">' ~ t("top up") ~ '</a>')) | safe }}{% endif %}
     </p>
-  {% else %}<p class="error">AI replies are not configured on the server yet. Rules with your own text work.</p>{% endif %}
-  <p>About your company and how to answer: <span class="quote">{{ flow.prompt }}</span></p>
-  <p>AI notice added to automatically sent AI replies: <code>{{ flow.disclosure }}</code></p>
-  <p class="muted">Placeholders for your text: {firstName} {senderName} {company} {loadingCity} {unloadingCity}
-    (mostly TIMOCOM). If one has no value, the reply waits for approval.
-    The system cannot check whether a freight is still open, so be careful with automatic "yes, it is available".</p>
+  {% else %}<p class="error">{{ t("AI replies are not configured on the server yet. Rules with your own text work.") }}</p>{% endif %}
+  <p>{{ t("About your company and how to answer:") }} <span class="quote">{{ flow.prompt }}</span></p>
+  <p>{{ t("AI notice added to automatically sent AI replies:") }} <code>{{ flow.disclosure }}</code></p>
+  <p class="muted">{{ t('Placeholders for your text: {firstName} {senderName} {company} {loadingCity} {unloadingCity} (mostly TIMOCOM). If one has no value, the reply waits for approval. The system cannot check whether a freight is still open, so be careful with automatic "yes, it is available".') }}</p>
 </section>
 
 <section class="card">
-  <h2>Connect the Firefox extension</h2>
-  <p>Server address: <code>{{ base_url }}</code></p>
+  <h2>{{ t("Connect the Firefox extension") }}</h2>
+  <p>{{ t("Server address:") }} <code>{{ base_url }}</code></p>
   {% if new_key %}
-    <p class="ok">Copy your access key now. It is shown only once.</p>
+    <p class="ok">{{ t("Copy your access key now. It is shown only once.") }}</p>
     <p><code id="new-key">{{ new_key }}</code></p>
-  {% elif key %}<p>Current key starts with <code>{{ key.prefix }}</code>.</p>
-  {% else %}<p>No access key yet.</p>{% endif %}
+  {% elif key %}<p>{{ t("Current key starts with") }} <code>{{ key.prefix }}</code>.</p>
+  {% else %}<p>{{ t("No access key yet.") }}</p>{% endif %}
   <form method="post" action="/api-key">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">
-    <button>{{ "Replace key (the old one stops working)" if key else "Create access key" }}</button>
+    <button>{{ t("Replace key (the old one stops working)") if key else t("Create access key") }}</button>
   </form>
 </section>
 {% endblock %}

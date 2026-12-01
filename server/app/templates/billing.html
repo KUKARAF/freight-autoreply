@@ -1,12 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
-<p><a href="/">← Back</a></p>
-<h1>Payment</h1>
+<p><a href="/">{{ t("← Back") }}</a></p>
+<h1>{{ t("Payment") }}</h1>
 <div class="card">
-  <p>Account: {{ user.email }}. Status: <strong>{{ "active" if user.active else "payment needed" }}</strong></p>
-  <p>Balance: <strong>{{ "%.2f"|format(balance_pln) }} PLN</strong>. A {{ "%.2f"|format(monthly_charge_pln) }} PLN
-    subscription is deducted each month; AI replies also draw from this balance.</p>
-  {% if payment_url %}<p><a href="{{ payment_url }}" rel="noopener">Go to payment</a></p>
-  {% else %}<p class="muted">Online payment is not set up yet. Contact the provider to top up your balance.</p>{% endif %}
+  <p>{{ t("Account:") }} {{ user.email }}. {{ t("Status:") }}
+    <strong>{{ t("active") if user.active else t("payment needed") }}</strong></p>
+  <p>{{ t("Balance:") }} <strong>{{ "%.2f"|format(balance_pln) }} PLN</strong>.
+    {{ t("A {rate} PLN subscription is deducted each month; AI replies also draw from this balance.",
+      rate=("%.2f"|format(monthly_charge_pln))) }}</p>
+  {% if payment_url %}<p><a href="{{ payment_url }}" rel="noopener">{{ t("Go to payment") }}</a></p>
+  {% else %}<p class="muted">{{ t("Online payment is not set up yet. Contact the provider to top up your balance.") }}</p>{% endif %}
 </div>
 {% endblock %}

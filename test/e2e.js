@@ -249,7 +249,7 @@ try {
   await type('form[action="/test"] textarea', "Czy dostępne?");
   await click('form[action="/test"] button');
   const tested = await (await find("#test-result")).getText();
-  assert.match(tested, /Tak <&> "ok"[\s\S]*sent automatically/);
+  assert.match(tested, /Tak <&> "ok"[\s\S]*wys\u0142ane automatycznie/);
   if (process.env.SHOTS) {
     writeFileSync(path.join(process.env.SHOTS, "dashboard.png"), await driver.takeScreenshot(), "base64");
   }

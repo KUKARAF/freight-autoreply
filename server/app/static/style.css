@@ -62,6 +62,8 @@
 }
 body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--ink); }
 main { max-width: 760px; margin: 0 auto; padding: 16px; }
+.lang-switch { max-width: 760px; margin: 0 auto; padding: 8px 16px 0; display: flex; justify-content: flex-end; }
+.lang-switch select { width: auto; padding: 3px 6px; font-size: 13px; }
 h1 { font-size: 20px; } h2 { font-size: 16px; margin: 8px 0; }
 label { display: block; margin: 8px 0; }
 label.inline { display: flex; gap: 6px; align-items: center; }

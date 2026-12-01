@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,6 +8,13 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <form method="get" action="/language" class="lang-switch">
+    <input type="hidden" name="next" value="{{ path }}">
+    <select name="lang" onchange="this.form.requestSubmit()" aria-label="Language / Język">
+      <option value="pl" {{ "selected" if lang == "pl" }}>Polski</option>
+      <option value="en" {{ "selected" if lang == "en" }}>English</option>
+    </select>
+  </form>
   <main class="{% block main_class %}{% endblock %}">{% block content %}{% endblock %}</main>
 </body>
 </html>
