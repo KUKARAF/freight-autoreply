@@ -223,10 +223,25 @@ try {
   };
   await openTab("https://freight.osmosis.page/");
   await click("#sso");
-  await type('input[name="available.keywords"]', "dostepne");
-  await type('textarea[name="available.reply"]', 'Tak <&> "ok"');
-  await click('select[name="available.send"] option[value="auto"]');
-  await click(".savebar button");
+  // Rule content is edited by chatting with the LLM agent now, which this test deliberately runs
+  // without (LLM_API_KEY is empty) - seed the one default rule's content directly, the way a human
+  // would otherwise do it through the agent. "Send automatically" is the one control the agent can
+  // never flip, so that stays a real click on the real toggle below.
+  await find(".step .card-title");
+  const seedScript = path.join(tmp, "seed_flow.py");
+  writeFileSync(seedScript, [
+    "from app.db import Database",
+    "from app.models import default_flow",
+    `db = Database(${JSON.stringify(path.join(tmp, "app.db"))})`,
+    'uid = db.users_by_email("e2e@example.com")[0]["id"]',
+    "flow = default_flow()",
+    'flow.branches[0].keywords = "dostepne"',
+    'flow.branches[0].reply = \'Tak <&> "ok"\'',
+    "db.save_flow(uid, flow)",
+  ].join("\n"));
+  execFileSync("uv", ["run", "python", seedScript], uv);
+  await driver.navigate().refresh();
+  await click("label.auto-pill");
   await find("p.ok");
   await type('form[action="/test"] textarea', "Czy dostępne?");
   await click('form[action="/test"] button');
