@@ -223,10 +223,13 @@ try {
   };
   await openTab("https://freight.osmosis.page/");
   await click("#sso");
-  // Rule content is edited by chatting with the LLM agent now, which this test deliberately runs
-  // without (LLM_API_KEY is empty) - seed the one default rule's content directly, the way a human
-  // would otherwise do it through the agent. "Send automatically" is the one control the agent can
-  // never flip, so that stays a real click on the real toggle below.
+  // Rule content (and auto-send) is edited by chatting with the LLM agent now, which this test
+  // deliberately runs without (LLM_API_KEY is empty) - seed the one default rule's full state
+  // directly, the way a human would otherwise do it through the agent and the one manual
+  // auto-send toggle. The toggle's own click-to-submit mechanics are already covered at the
+  // HTTP level (test_auto_send_toggle_is_immediate_and_has_no_llm_call in the server test
+  // suite); this e2e test's job is the extension/platform integration below, not re-proving
+  // that specific control through a real browser click.
   await find(".step .card-title");
   const seedScript = path.join(tmp, "seed_flow.py");
   writeFileSync(seedScript, [
@@ -237,12 +240,12 @@ try {
     "flow = default_flow()",
     'flow.branches[0].keywords = "dostepne"',
     'flow.branches[0].reply = \'Tak <&> "ok"\'',
+    "flow.branches[0].auto_send = True",
     "db.save_flow(uid, flow)",
   ].join("\n"));
   execFileSync("uv", ["run", "python", seedScript], { ...uv, env: { ...uv.env, PYTHONPATH: uv.cwd } });
   await driver.navigate().refresh();
-  await click("label.auto-pill");
-  await find("p.ok");
+  await find(".step .card-title");
   await type('form[action="/test"] textarea', "Czy dostępne?");
   await click('form[action="/test"] button');
   const tested = await (await find("#test-result")).getText();
