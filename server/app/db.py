@@ -88,7 +88,7 @@ class Database:
         with self.connect() as c:
             return c.execute(sql, args).rowcount
 
-    def sign_in_user(self, subject: str, email: str) -> int:
+    def sign_in_user(self, subject: str, email: str, lang: str = "pl") -> int:
         """Create the account on first sign-in; the provider's subject id is its identity."""
         now = datetime.now(UTC)
         self.run(
@@ -96,7 +96,7 @@ class Database:
             "ON CONFLICT (sub) DO UPDATE SET email = excluded.email",
             subject,
             email.strip().lower(),
-            default_flow().model_dump_json(),
+            default_flow(lang).model_dump_json(),
             int(now.timestamp()),
             # Skip the signup month: the first monthly charge lands at the next month boundary.
             now.strftime("%Y-%m"),

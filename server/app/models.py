@@ -4,11 +4,20 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-DEFAULT_PROMPT = (
-    "You assist a freight forwarding company. Answer briefly and politely. "
-    "If you do not know something, say that a colleague will confirm shortly."
-)
-DEFAULT_DISCLOSURE = "(automatic AI reply / automatyczna odpowiedź AI)"
+DEFAULT_PROMPT = {
+    "pl": (
+        "Pomagasz firmie spedycyjnej. Odpowiadaj krótko i uprzejmie. "
+        "Jeśli czegoś nie wiesz, napisz, że kolega wkrótce to potwierdzi."
+    ),
+    "en": (
+        "You assist a freight forwarding company. Answer briefly and politely. "
+        "If you do not know something, say that a colleague will confirm shortly."
+    ),
+}
+DEFAULT_DISCLOSURE = {
+    "pl": "(automatyczna odpowiedź AI)",
+    "en": "(automatic AI reply)",
+}
 
 
 class Branch(BaseModel):
@@ -34,8 +43,8 @@ class Otherwise(BaseModel):
 class Flow(BaseModel):
     branches: list[Branch] = Field(default_factory=list, max_length=30)
     otherwise: Otherwise = Field(default_factory=Otherwise)
-    prompt: str = Field(default=DEFAULT_PROMPT, max_length=4000)
-    disclosure: str = Field(default=DEFAULT_DISCLOSURE, max_length=200)
+    prompt: str = Field(default=DEFAULT_PROMPT["pl"], max_length=4000)
+    disclosure: str = Field(default=DEFAULT_DISCLOSURE["pl"], max_length=200)
 
     @model_validator(mode="after")
     def unique_ids(self):
@@ -44,19 +53,32 @@ class Flow(BaseModel):
         return self
 
 
-def default_flow() -> Flow:
+_DEFAULT_RULE_NAME = {"pl": "Czy to nadal aktualne?", "en": "Is it still available?"}
+_DEFAULT_RULE_REPLY = {
+    "pl": "Dzień dobry, tak, oferta jest nadal aktualna.",
+    "en": "Hello, yes, the offer is still available.",
+}
+# Keywords stay multilingual regardless of dashboard language: they match incoming chat
+# messages from counterparties who write in PL, EN or DE, not the UI language.
+_DEFAULT_RULE_KEYWORDS = (
+    "aktualne, aktualny, dostępne, dostępny, available, verfügbar, noch aktuell, noch frei"
+)
+
+
+def default_flow(lang: str = "pl") -> Flow:
     # Ships as "suggest": the app cannot know whether an offer is still open.
+    lang = lang if lang in DEFAULT_PROMPT else "pl"
     return Flow(
+        prompt=DEFAULT_PROMPT[lang],
+        disclosure=DEFAULT_DISCLOSURE[lang],
         branches=[
             Branch(
                 id="available",
-                name="Is it still available?",
-                keywords=(
-                    "aktualne, aktualny, dostępne, dostępny, available, verfügbar, noch aktuell, noch frei"
-                ),
-                reply="Dzień dobry, tak, oferta jest nadal aktualna.",
+                name=_DEFAULT_RULE_NAME[lang],
+                keywords=_DEFAULT_RULE_KEYWORDS,
+                reply=_DEFAULT_RULE_REPLY[lang],
             )
-        ]
+        ],
     )
 
 

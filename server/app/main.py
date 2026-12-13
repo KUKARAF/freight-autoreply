@@ -283,7 +283,7 @@ def create_app(
         if not allowed_groups.intersection(groups if isinstance(groups, list) else []):
             return fail(i18n.t(lang, "Your account has no access to this app. Ask the administrator."), 403)
         email = str(claims.get("email") or claims.get("preferred_username") or claims["sub"])[:200]
-        user_id = db.sign_in_user(str(claims["sub"])[:300], email)
+        user_id = db.sign_in_user(str(claims["sub"])[:300], email, lang)
         response = RedirectResponse("/", status_code=303)
         response.set_cookie(
             "session", db.create_session(user_id), max_age=SESSION_SECONDS, **cookie_options()
