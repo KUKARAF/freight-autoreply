@@ -56,6 +56,14 @@ also run `docker compose exec freight python -m app.cli deactivate EMAIL` (`list
 Then in its settings paste the access key from the website, **Test connection**, **Save**, reload the platform tabs,
 and tick **Enabled** in the popup. Keep **Auto-send** off. A permanent install needs an AMO-signed build.
 
+## Releasing the extension (unlisted, self-distributed)
+Bump `version` in `extension/manifest.json`, then push a tag `ext-vX.Y.Z` matching it (e.g. `ext-v0.3.0`).
+CI signs the build through Mozilla's unlisted channel (`AMO_JWT_ISSUER`/`AMO_JWT_SECRET` repo secrets) and attaches
+the signed `.xpi` to a GitHub Release. Install it via `about:addons` → gear icon → **Install Add-on From File**.
+Unlisted does not create a public AMO listing page. Firefox still checks AMO for newer signed versions of the
+same extension ID automatically — no custom `update_url` needed. AMO burns the version number on any failed
+signing attempt, so a retry needs the next version bump, not a re-push of the same tag.
+
 Not answered: TIMOCOM AI Negotiator chats, system notices, negotiation events, files, old or offline messages,
 colleagues (TIMOCOM), and contacts you answered by hand in the last 60 minutes.
 
