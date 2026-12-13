@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Freight Auto-Reply",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Drafts or sends replies to chat messages on TIMOCOM and Trans.eu, using rules with an optional LLM fallback.",
   "browser_specific_settings": {
     "gecko": {
