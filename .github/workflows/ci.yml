@@ -87,7 +87,13 @@ jobs:
   image:
     needs: [server, extension, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # One native runner per architecture, so each image is smoke tested and scanned as built (no QEMU).
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -99,7 +105,7 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Compute tags
         run: |
-          echo "SHA_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "SHA_TAG=sha-${GITHUB_SHA::7}-${{ matrix.arch }}" >> "$GITHUB_ENV"
           # Busts the Dockerfile's apt-upgrade layer once a day so Trivy doesn't keep failing on
           # Debian security fixes that were released after the layer was last actually rebuilt.
           echo "BUILD_DATE=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
@@ -114,8 +120,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
           provenance: false
       - name: Smoke test the container
         run: |
@@ -136,7 +142,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push the scanned image
+        run: docker push "$IMAGE:$SHA_TAG"
+  manifest:
+    # Moves the shared tags only after both architectures passed.
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      IMAGE: ghcr.io/kukaraf/freight-autoreply
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the multi-arch tags
         run: |
-          docker tag "$IMAGE:$SHA_TAG" "$IMAGE:latest"
-          docker push "$IMAGE:$SHA_TAG"
-          docker push "$IMAGE:latest"
+          TAG="$IMAGE:sha-${GITHUB_SHA::7}"
+          docker buildx imagetools create -t "$TAG" -t "$IMAGE:latest" "$TAG-amd64" "$TAG-arm64"
